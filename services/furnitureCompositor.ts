@@ -29,7 +29,7 @@ async function loadSegmenter() {
     };
     wasm.proxy = true;
   }
-  const id = 'onnx-community/BiRefNet_lite-ONNX';
+  const id = 'studioludens/birefnet-lite-512';
   const options = { dtype: 'fp32' as const, device: 'wasm' as const };
   const [model, processor] = await Promise.all([
     AutoModel.from_pretrained(id, options),
