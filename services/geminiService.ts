@@ -7,9 +7,7 @@ export const MODEL_NAME = 'gemini-3.1-flash-image';
 export type { SupportedAspectRatio };
 
 function getGenAIClient(): GoogleGenAI {
-  const apiKey = (typeof process !== 'undefined' && (process.env?.API_KEY || process.env?.GEMINI_API_KEY)) ||
-                 (window as any).process?.env?.API_KEY ||
-                 (window as any).process?.env?.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY;
   return new GoogleGenAI({ apiKey });
 }
 
@@ -34,13 +32,13 @@ Environment: ${description}. ${plateInstructions}`;
     const response = await getGenAIClient().models.generateContent({
       model: MODEL_NAME,
       contents,
-      config: { imageConfig: { aspectRatio: '4:3', imageSize } },
+      config: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '4:3', imageSize } },
     });
     const image = response.candidates?.[0]?.content?.parts?.find(part => part.inlineData?.data)?.inlineData;
     if (!image) throw new Error('No background was returned. Try generating the scene again.');
     return `data:${image.mimeType || 'image/png'};base64,${image.data}`;
   } catch (error: any) {
-    if (error.message?.includes('Requested entity was not found') || error.status === 401 || error.status === 403) {
+    if (error.status === 401 || error.status === 403) {
       throw new Error('API_KEY_EXPIRED');
     }
     throw error;
