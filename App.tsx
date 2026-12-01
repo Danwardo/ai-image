@@ -4,15 +4,15 @@ import ReferenceSceneManager from './components/ReferenceSceneManager';
 import PlacementControls from './components/PlacementControls';
 import ImageViewer from './components/ImageViewer';
 import { 
-  editImageBackground, 
+  generateEmptyScene,
   fileToBase64, 
   getClosestAspectRatio, 
   SupportedAspectRatio, 
   generateSeoKeywords 
 } from './services/geminiService';
-import { resizeImage, generateSeoFilename, resizeImageToMax } from './services/imageProcessor';
+import { resizeImage, generateSeoFilename, resizeImageToMax, urlToBase64 } from './services/imageProcessor';
 import { ImageItem, ReferenceScene, InsertionSettings } from './types';
-import { PRESET_SCENES } from './services/presetScenes';
+import { composeFurniture, getFurnitureCutout } from './services/furnitureCompositor';
 
 const SAMPLE_FURNITURE_URLS = [
   {
@@ -29,6 +29,13 @@ const SAMPLE_FURNITURE_URLS = [
   }
 ];
 
+const VIEWPOINTS = [
+  'Shift the camera slightly left and turn it back towards the original focal point.',
+  'Shift the camera slightly right and turn it back towards the original focal point.',
+  'Move the camera a little closer at a slightly lower height.',
+  'Step slightly back and to the left while keeping the same focal point.',
+];
+
 const App: React.FC = () => {
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [images, setImages] = useState<ImageItem[]>([]);
@@ -36,7 +43,7 @@ const App: React.FC = () => {
   const [prompt, setPrompt] = useState<string>('');
   
   // Reference Scene state
-  const [activeScene, setActiveScene] = useState<ReferenceScene | null>(PRESET_SCENES[0]);
+  const [activeScene, setActiveScene] = useState<ReferenceScene | null>(null);
   
   // Placement and speed settings
   const [settings, setSettings] = useState<InsertionSettings>({
@@ -45,11 +52,21 @@ const App: React.FC = () => {
     scaleDepth: 'natural',
     performanceSpeed: 'turbo', // Default to Turbo (1K) for lightning-fast turnaround
     lockGroundShadows: true,
-    matchLighting: true,
-    preserveTexture: true,
   });
 
-  const [isBulkProcessing, setIsBulkProcessing] = useState(false);
+  const [varyViewpoints, setVaryViewpoints] = useState(true);
+  const viewpoints = useRef(new WeakMap<File, { key: string; source: string }>());
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState('');
+  const [actionError, setActionError] = useState('');
+  const running = useRef(false);
+  const compositionKey = (scene: ReferenceScene) => JSON.stringify([
+    scene.id, settings.anchor, settings.customPoint, settings.scaleDepth, settings.lockGroundShadows,
+    varyViewpoints, varyViewpoints ? settings.performanceSpeed : null,
+  ]);
+  const currentKey = activeScene ? compositionKey(activeScene) : '';
+  const pendingCount = images.filter(item => item.compositionKey !== currentKey || item.status !== 'completed').length;
+  const cutoutInputRef = useRef<HTMLInputElement>(null);
   const [saveFullSize, setSaveFullSize] = useState(true);
   const [saveWebSize, setSaveWebSize] = useState(false);
   const [useSeoNaming, setUseSeoNaming] = useState(false);
@@ -79,6 +96,7 @@ const App: React.FC = () => {
         const aspectRatio = await new Promise<SupportedAspectRatio>((resolve) => {
           const img = new Image();
           img.onload = () => resolve(getClosestAspectRatio(img.width, img.height));
+          img.onerror = () => resolve("1:1");
           img.src = url;
         });
 
@@ -93,6 +111,7 @@ const App: React.FC = () => {
       })
     );
 
+    e.target.value = "";
     setImages(prev => [...prev, ...newItems]);
     if (!activeId && newItems.length > 0) {
       setActiveId(newItems[0].id);
@@ -128,99 +147,108 @@ const App: React.FC = () => {
     }
   };
 
-  const processSingleImage = async (
-    item: ImageItem, 
-    currentPrompt: string, 
-    referenceSceneBase64?: string | null
-  ) => {
-    const startTime = Date.now();
-    setImages(prev => prev.map(img => img.id === item.id ? { ...img, status: 'processing', error: null } : img));
-    
+  const buildScene = async () => {
+    const description = prompt.trim();
+    if (!description) throw new Error('Describe the background or choose an empty scene first.');
+    const base64 = await generateEmptyScene(description, settings.performanceSpeed);
+    const scene: ReferenceScene = {
+      id: crypto.randomUUID(),
+      title: 'Generated background',
+      description,
+      previewUrl: base64,
+      base64,
+    };
+    setActiveScene(scene);
+    return scene;
+  };
+
+  const runSceneAction = async (items: ImageItem[], generateOnly = false) => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    setActionError('');
+    setProgress('Preparing the shared scene…');
     try {
-      const rawBase64 = await fileToBase64(item.file);
-      
-      // Speed Optimization: Determine client-side resize dimensions based on performanceSpeed
-      const maxDim = settings.performanceSpeed === 'turbo' ? 1024 : (settings.performanceSpeed === 'studio' ? 1536 : 2048);
-      const quality = settings.performanceSpeed === 'turbo' ? 0.85 : 0.90;
-      
-      const base64 = await resizeImageToMax(rawBase64, maxDim, quality);
-      
-      // Determine reference scene base64
-      let sceneBase64 = referenceSceneBase64 ?? activeScene?.base64 ?? null;
-      if (!sceneBase64 && activeScene?.previewUrl) {
+      const scene = generateOnly || !activeScene ? await buildScene() : activeScene;
+      if (generateOnly) return;
+      const sceneSource = scene.base64 || (scene.file ? await fileToBase64(scene.file) : await urlToBase64(scene.previewUrl));
+      let viewpointReference: string | undefined;
+      const key = compositionKey(scene);
+
+      for (const item of items) {
+        const started = performance.now();
+        setActiveId(item.id);
+        setImages(prev => prev.map(img => img.id === item.id
+          ? { ...img, status: 'processing', error: null, resultUrl: null }
+          : img));
         try {
-          const { urlToBase64 } = await import('./services/imageProcessor');
-          sceneBase64 = await urlToBase64(activeScene.previewUrl);
-        } catch (e) {
-          console.warn("Could not convert scene preview to base64, proceeding with prompt:", e);
+          const file = item.cutoutFile ?? item.file;
+          const source = item.cutoutFile ? await fileToBase64(file) : item.previewUrl;
+          setProgress('Cutting out ' + item.file.name + '…');
+          const cutout = await getFurnitureCutout(file, source, !!item.cutoutFile);
+          const index = images.findIndex(image => image.id === item.id);
+          const viewKey = JSON.stringify([scene.id, settings.performanceSpeed, index]);
+          let background = sceneSource;
+          if (varyViewpoints && index > 0) {
+            const cached = viewpoints.current.get(item.file);
+            if (cached?.key === viewKey) {
+              background = cached.source;
+            } else {
+              try {
+                setProgress('Generating another viewpoint…');
+                viewpointReference ??= await resizeImageToMax(sceneSource, 1536);
+                background = await generateEmptyScene(scene.description || scene.title, settings.performanceSpeed, {
+                  source: viewpointReference,
+                  viewpoint: VIEWPOINTS[(index - 1) % VIEWPOINTS.length],
+                });
+              } catch (error) {
+                if (error instanceof Error && error.message === 'API_KEY_EXPIRED') throw error;
+                throw new Error('This viewpoint could not be generated. Retry or choose Identical background.');
+              }
+              viewpoints.current.set(item.file, { key: viewKey, source: background });
+            }
+          }
+          const resultUrl = await composeFurniture(cutout, background, settings);
+          const seoKeywords = useSeoNaming
+            ? await generateSeoKeywords(await resizeImageToMax(resultUrl, 1024), scene.description || scene.title)
+            : '';
+          setImages(prev => prev.map(img => img.id === item.id ? {
+            ...img, status: 'completed', resultUrl, seoKeywords, backgroundUrl: background,
+            compositionKey: key, processingTimeMs: performance.now() - started,
+          } : img));
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Furniture placement failed.';
+          setImages(prev => prev.map(img => img.id === item.id
+            ? { ...img, status: 'error', error: message }
+            : img));
+          if (message === 'API_KEY_EXPIRED') throw error;
         }
       }
-
-      // Parallelize image generation with SEO keywords only if SEO renaming is requested
-      const [result, seoKeywords] = await Promise.all([
-        editImageBackground(base64, currentPrompt, item.aspectRatio, sceneBase64, settings),
-        useSeoNaming ? generateSeoKeywords(base64, currentPrompt || activeScene?.title || "furniture") : Promise.resolve("")
-      ]);
-
-      const durationMs = Date.now() - startTime;
-
-      setImages(prev => prev.map(img => img.id === item.id ? { 
-        ...img, 
-        status: 'completed', 
-        resultUrl: result, 
-        seoKeywords: seoKeywords,
-        processingTimeMs: durationMs,
-        error: null 
-      } : img));
-
-      return result;
-    } catch (err: any) {
-      const isAuthError = err.message === "API_KEY_EXPIRED";
-      if (isAuthError) setHasKey(false);
-      
-      setImages(prev => prev.map(img => img.id === item.id ? { 
-        ...img, 
-        status: 'error', 
-        error: isAuthError ? "API Key Expired. Please re-authenticate." : (err.message || "Insertion failed") 
-      } : img));
-      throw err;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'The background could not be loaded.';
+      if (message === 'API_KEY_EXPIRED') setHasKey(false);
+      setActionError(message);
+    } finally {
+      running.current = false;
+      setBusy(false);
     }
   };
 
-  const handleBulkGenerate = async () => {
-    if (images.length === 0 || isBulkProcessing) return;
+  const handleBulkGenerate = () => runSceneAction(
+    images.filter(item => item.compositionKey !== currentKey || item.status !== 'completed'),
+  );
 
-    setIsBulkProcessing(true);
-    const pendingImages = images.filter(img => img.status !== 'completed');
-    if (pendingImages.length === 0) {
-      setIsBulkProcessing(false);
-      return;
-    }
-
-    try {
-      let sceneBase64 = activeScene?.base64 ?? null;
-      if (!sceneBase64 && activeScene?.previewUrl) {
-        const { urlToBase64 } = await import('./services/imageProcessor');
-        sceneBase64 = await urlToBase64(activeScene.previewUrl);
-      }
-
-      for (const item of pendingImages) {
-        try {
-          setActiveId(item.id);
-          await processSingleImage(item, prompt, sceneBase64);
-        } catch (e) {
-          console.error(`Error processing image ${item.id}:`, e);
-        }
-      }
-    } catch (err) {
-      console.error("Batch processing error:", err);
-    } finally {
-      setIsBulkProcessing(false);
-    }
+  const handleCutoutUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const cutoutFile = event.target.files?.[0];
+    event.target.value = '';
+    if (!cutoutFile || !activeId || busy) return;
+    setImages(prev => prev.map(item => item.id === activeId
+      ? { ...item, cutoutFile, status: 'idle', compositionKey: undefined, resultUrl: null, error: null }
+      : item));
   };
 
   const handleDownloadAll = async () => {
-    const completed = images.filter(img => img.resultUrl);
+    const completed = images.filter(img => img.resultUrl && img.compositionKey === currentKey);
     if (completed.length === 0 || (!saveFullSize && !saveWebSize)) return;
 
     let downloadCounter = 0;
@@ -229,8 +257,8 @@ const App: React.FC = () => {
        
        if (saveFullSize) {
          const filename = useSeoNaming 
-           ? generateSeoFilename(img.seoKeywords || "", img.file.name, i, false)
-           : `in-scene-${img.file.name}`;
+           ? generateSeoFilename(img.seoKeywords || "", img.file.name, i, false).replace(/\.jpg$/, ".png")
+           : `in-scene-${img.file.name.replace(/\.[^/.]+$/, "")}.png`;
          
          triggerDownload(img.resultUrl!, filename, downloadCounter++);
        }
@@ -261,6 +289,7 @@ const App: React.FC = () => {
 
   const removeImage = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (running.current) return;
     setImages(prev => prev.filter(img => img.id !== id));
     if (activeId === id) {
       const remaining = images.filter(img => img.id !== id);
@@ -269,6 +298,7 @@ const App: React.FC = () => {
   };
 
   const clearQueue = () => {
+    if (running.current) return;
     setImages([]);
     setActiveId(null);
   };
@@ -329,7 +359,7 @@ const App: React.FC = () => {
             </button>
             <button 
               onClick={handleDownloadAll}
-              disabled={images.filter(img => img.resultUrl).length === 0}
+              disabled={images.filter(img => img.resultUrl && img.compositionKey === currentKey).length === 0}
               className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl text-xs font-bold transition-all shadow-lg shadow-blue-500/25 flex items-center gap-2 text-white"
             >
               <i className="fa-solid fa-cloud-arrow-down"></i> Export Composites
@@ -457,12 +487,27 @@ const App: React.FC = () => {
         {/* Center Column: Interactive Visual Compositor & Inspector */}
         <div className="lg:col-span-5 space-y-6">
           <ImageViewer
-            activeImage={activeImage || null}
-            activeScene={activeScene}
-            onRetry={() => activeImage && processSingleImage(activeImage, prompt)}
+            activeImage={activeImage?.resultUrl && activeImage.compositionKey !== currentKey
+              ? { ...activeImage, status: 'idle', resultUrl: null }
+              : activeImage || null}
+            activeScene={activeScene && activeImage?.compositionKey === currentKey && activeImage.backgroundUrl
+              ? { ...activeScene, previewUrl: activeImage.backgroundUrl }
+              : activeScene}
+            onRetry={() => activeImage && runSceneAction([activeImage])}
             onSelectPrompt={() => {}}
             onUploadClick={() => fileInputRef.current?.click()}
           />
+          {activeImage && (
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
+              <button type="button" disabled={busy} onClick={() => cutoutInputRef.current?.click()}
+                className="rounded-lg border border-slate-700 px-3 py-2 disabled:opacity-40">
+                Use transparent PNG cutout
+              </button>
+              {activeImage.cutoutFile && <span>{activeImage.cutoutFile.name}</span>}
+              {activeImage.resultUrl && activeImage.compositionKey !== currentKey &&
+                <span>Previous settings. Run again to update this image.</span>}
+            </div>
+          )}
         </div>
 
         {/* Right Column: Designed Reference Scene & Placement Controls */}
@@ -473,7 +518,7 @@ const App: React.FC = () => {
             onSceneSelect={setActiveScene}
             settings={settings}
             onSettingsChange={setSettings}
-            disabled={isBulkProcessing || activeImage?.status === 'processing'}
+            disabled={busy}
           />
 
           {/* Placement, Depth & Speed Controls */}
@@ -482,9 +527,31 @@ const App: React.FC = () => {
             onSettingsChange={setSettings}
             prompt={prompt}
             onPromptChange={setPrompt}
-            hasReferenceScene={!!activeScene}
-            disabled={isBulkProcessing || activeImage?.status === 'processing'}
+            disabled={busy}
           />
+
+          <div className="space-y-2">
+            <label className="block text-xs font-semibold text-slate-300">
+              Batch backgrounds
+              <select value={varyViewpoints ? 'varied' : 'identical'} disabled={busy}
+                onChange={event => setVaryViewpoints(event.target.value === 'varied')}
+                className="mt-2 block w-full rounded-xl border border-slate-700 bg-slate-950 p-2 text-xs">
+                <option value="varied">Same place, varied viewpoints</option>
+                <option value="identical">Identical background</option>
+              </select>
+            </label>
+            <p className="text-xs text-slate-400">
+              {varyViewpoints ? 'Uses the approved scene as the reference for each new angle.' : 'Reuses one background image across the entire batch.'}
+            </p>
+            <button type="button" disabled={busy || !prompt.trim()}
+              onClick={() => runSceneAction([], true)}
+              className="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold disabled:opacity-40">
+              {activeScene ? 'Generate new shared background' : 'Preview shared background'}
+            </button>
+            {activeScene && prompt.trim() && activeScene.description !== prompt.trim() &&
+              <p className="text-xs text-slate-400">Generate a new background to apply this description.</p>}
+            {actionError && <p role="alert" className="text-xs text-red-300">{actionError}</p>}
+          </div>
 
           {/* Export Preferences */}
           <div className="bg-slate-900/70 border border-slate-800 rounded-3xl p-5 space-y-3.5 shadow-xl">
@@ -540,14 +607,14 @@ const App: React.FC = () => {
           {/* Action Execution Buttons */}
           <div className="space-y-3">
             <button
-              disabled={!activeImage || activeImage.status === 'processing' || isBulkProcessing}
-              onClick={() => activeImage && processSingleImage(activeImage, prompt)}
+              disabled={!activeImage || busy}
+              onClick={() => activeImage && runSceneAction([activeImage])}
               className="w-full py-4 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-2xl font-bold transition-all shadow-xl shadow-blue-500/20 flex items-center justify-center gap-2.5 text-sm text-white"
             >
               {activeImage?.status === 'processing' ? (
                 <>
                   <i className="fa-solid fa-spinner fa-spin"></i>
-                  <span>Inserting into Scene...</span>
+                  <span>{progress}</span>
                 </>
               ) : (
                 <>
@@ -558,19 +625,19 @@ const App: React.FC = () => {
             </button>
             
             <button
-              disabled={images.length === 0 || isBulkProcessing}
+              disabled={pendingCount === 0 || busy}
               onClick={handleBulkGenerate}
               className="w-full py-3.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed rounded-2xl font-bold transition-all border border-slate-700 flex items-center justify-center gap-2 text-xs text-slate-200"
             >
-              {isBulkProcessing ? (
+              {busy ? (
                 <>
                   <i className="fa-solid fa-spinner fa-spin"></i>
-                  <span>Batch Syncing Scene...</span>
+                  <span role="status">{progress}</span>
                 </>
               ) : (
                 <>
                   <i className="fa-solid fa-layer-group text-blue-400"></i>
-                  <span>Batch Insert All ({images.filter(img => img.status !== 'completed').length} Pending)</span>
+                  <span>Place furniture in shared scene ({pendingCount})</span>
                 </>
               )}
             </button>
@@ -578,6 +645,7 @@ const App: React.FC = () => {
         </div>
       </main>
 
+      <input type="file" ref={cutoutInputRef} onChange={handleCutoutUpload} accept="image/png" className="hidden" />
       <input
         type="file"
         ref={fileInputRef}
