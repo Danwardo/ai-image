@@ -315,7 +315,7 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
 
           <a
             href={activeImage.resultUrl!}
-            download={`scene-composite-${activeImage.file.name}`}
+            download={`scene-composite-${activeImage.file.name.replace(/\.[^/.]+$/, "")}.png`}
             className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white rounded-xl text-xs font-bold transition-all border border-slate-700 flex items-center gap-1.5"
           >
             <i className="fa-solid fa-download text-blue-400"></i> Download Image

@@ -12,6 +12,9 @@ export interface ImageItem {
   error?: string | null;
   seoKeywords?: string;
   processingTimeMs?: number;
+  cutoutFile?: File;
+  compositionKey?: string;
+  backgroundUrl?: string;
 }
 
 export type PlacementAnchor = 'center' | 'left' | 'right' | 'custom';
@@ -24,8 +27,6 @@ export interface InsertionSettings {
   scaleDepth: ScaleDepth;
   performanceSpeed: PerformanceSpeed;
   lockGroundShadows: boolean;
-  matchLighting: boolean;
-  preserveTexture: boolean;
   customPromptDetails?: string;
 }
 

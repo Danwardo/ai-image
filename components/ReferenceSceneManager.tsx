@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ReferenceScene, InsertionSettings, PlacementAnchor } from '../types';
 import { PRESET_SCENES } from '../services/presetScenes';
-import { fileToBase64, resizeImageToMax, urlToBase64 } from '../services/imageProcessor';
+import { urlToBase64 } from '../services/imageProcessor';
 
 interface ReferenceSceneManagerProps {
   activeScene: ReferenceScene | null;
@@ -24,16 +24,12 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
   const previewRef = useRef<HTMLDivElement>(null);
 
   const handleCustomFileUpload = async (file: File) => {
+    if (disabled) return;
     try {
-      const rawBase64 = await fileToBase64(file);
-      // Downscale scene reference appropriately for fast upload
-      const optimizedBase64 = await resizeImageToMax(rawBase64, 1536, 0.88);
-      
       const newScene: ReferenceScene = {
         id: `custom-${Date.now()}`,
         title: file.name.replace(/\.[^/.]+$/, ""),
         previewUrl: URL.createObjectURL(file),
-        base64: optimizedBase64,
         file: file,
         isPreset: false,
         suggestedAnchor: { x: 50, y: 75 }
@@ -51,6 +47,7 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
   };
 
   const handlePresetSelect = async (preset: ReferenceScene) => {
+    if (disabled) return;
     setIsLoadingPreset(preset.id);
     try {
       let base64 = preset.base64;
@@ -115,16 +112,17 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
           </div>
           <div>
             <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-              Designed Reference Scene
+              Shared background
             </h3>
             <p className="text-[10px] text-slate-500 font-medium">
-              Insert furniture directly into this custom environment
+              Approve the location for the batch
             </p>
           </div>
         </div>
 
         {activeScene && (
           <button
+            disabled={disabled}
             onClick={() => onSceneSelect(null)}
             className="text-[10px] text-slate-400 hover:text-red-400 px-2 py-1 rounded-lg hover:bg-red-500/10 transition-colors flex items-center gap-1 font-semibold"
             title="Remove scene and use prompt description"
@@ -140,12 +138,12 @@ export const ReferenceSceneManager: React.FC<ReferenceSceneManagerProps> = ({
           <div 
             ref={previewRef}
             onClick={handlePreviewClick}
-            className="relative aspect-video rounded-2xl overflow-hidden border border-blue-500/30 group cursor-crosshair bg-slate-950 shadow-inner"
+            className="relative rounded-2xl overflow-hidden border border-blue-500/30 group cursor-crosshair bg-slate-950 shadow-inner"
           >
             <img 
               src={activeScene.previewUrl} 
               alt={activeScene.title}
-              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+              className="block w-full h-auto"
             />
             
             {/* Visual Reticle / Anchor Pin */}

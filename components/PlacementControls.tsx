@@ -6,7 +6,6 @@ interface PlacementControlsProps {
   onSettingsChange: (settings: InsertionSettings) => void;
   prompt: string;
   onPromptChange: (prompt: string) => void;
-  hasReferenceScene: boolean;
   disabled?: boolean;
 }
 
@@ -15,7 +14,6 @@ export const PlacementControls: React.FC<PlacementControlsProps> = ({
   onSettingsChange,
   prompt,
   onPromptChange,
-  hasReferenceScene,
   disabled
 }) => {
   const updateSetting = <K extends keyof InsertionSettings>(key: K, value: InsertionSettings[K]) => {
@@ -31,10 +29,10 @@ export const PlacementControls: React.FC<PlacementControlsProps> = ({
       <div className="space-y-2.5">
         <div className="flex items-center justify-between">
           <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-            <i className="fa-solid fa-gauge-high text-blue-400"></i> Generation Speed
+            <i className="fa-solid fa-gauge-high text-blue-400"></i> Generated background resolution
           </label>
           <span className="text-[9px] font-semibold text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded-full border border-blue-500/20">
-            {settings.performanceSpeed === 'turbo' ? '⚡ 3-5s Turnaround' : settings.performanceSpeed === 'studio' ? '✨ 8-12s Turnaround' : '💎 4K Master'}
+            {settings.performanceSpeed === 'turbo' ? '1K' : settings.performanceSpeed === 'studio' ? '2K' : '4K'}
           </span>
         </div>
 
@@ -115,7 +113,7 @@ export const PlacementControls: React.FC<PlacementControlsProps> = ({
       {/* Accuracy & Physical Realism Toggles */}
       <div className="space-y-2.5 pt-2 border-t border-slate-800">
         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-          Physical Accuracy Locks
+          Furniture placement
         </label>
 
         {/* Floor Contact Shadows */}
@@ -136,54 +134,18 @@ export const PlacementControls: React.FC<PlacementControlsProps> = ({
           </div>
         </div>
 
-        {/* Lighting Harmony */}
-        <div 
-          onClick={() => !disabled && updateSetting('matchLighting', !settings.matchLighting)}
-          className="flex items-center justify-between p-2 rounded-xl bg-slate-950/60 border border-slate-800 hover:border-slate-700 cursor-pointer transition-colors"
-        >
-          <div className="flex items-center gap-2">
-            <div className={`w-3.5 h-3.5 rounded border flex items-center justify-center text-[8px] transition-all ${
-              settings.matchLighting ? 'bg-blue-600 border-blue-500 text-white' : 'border-slate-700 bg-slate-900'
-            }`}>
-              {settings.matchLighting && <i className="fa-solid fa-check"></i>}
-            </div>
-            <div>
-              <p className="text-[10px] font-bold text-slate-300">Scene Light & Ambient Reflection</p>
-              <p className="text-[8px] text-slate-500">Directional highlights aligned with windows/sunlight</p>
-            </div>
-          </div>
-        </div>
-
-        {/* 100% Geometry Lock */}
-        <div 
-          onClick={() => !disabled && updateSetting('preserveTexture', !settings.preserveTexture)}
-          className="flex items-center justify-between p-2 rounded-xl bg-slate-950/60 border border-slate-800 hover:border-slate-700 cursor-pointer transition-colors"
-        >
-          <div className="flex items-center gap-2">
-            <div className={`w-3.5 h-3.5 rounded border flex items-center justify-center text-[8px] transition-all ${
-              settings.preserveTexture ? 'bg-blue-600 border-blue-500 text-white' : 'border-slate-700 bg-slate-900'
-            }`}>
-              {settings.preserveTexture && <i className="fa-solid fa-check"></i>}
-            </div>
-            <div>
-              <p className="text-[10px] font-bold text-slate-300">100% Furniture Geometry & Fabric Lock</p>
-              <p className="text-[8px] text-slate-500">Pixel-accurate structure without AI redesign</p>
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* Optional Tuning Prompt */}
       <div className="space-y-2 pt-2 border-t border-slate-800">
         <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-          {hasReferenceScene ? 'Scene Placement Notes (Optional)' : 'Environment Description'}
+          Shared background description
         </label>
         <textarea
           value={prompt}
           onChange={(e) => onPromptChange(e.target.value)}
-          placeholder={hasReferenceScene 
-            ? "e.g., Placed facing left towards the window, soft shadow cast on wood floor..." 
-            : "e.g., Polished concrete floor, warm sunlight, minimal beige walls..."}
+          disabled={disabled}
+          placeholder="e.g., Warm Cornish garden, pale limestone terrace and soft afternoon light"
           className="w-full bg-slate-950 border border-slate-800 rounded-2xl p-3 text-xs text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-blue-500/60 focus:ring-1 focus:ring-blue-500/50 resize-none min-h-[70px] transition-all"
         />
       </div>
